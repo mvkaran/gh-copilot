@@ -39381,9 +39381,10 @@ class GitHubTokenValidator {
         try {
             const octokit = github.getOctokit(token);
             // Verify user has valid GitHub access
-            // The Copilot SDK will verify actual Copilot access on first use
+            // Note: Copilot-specific entitlements are verified by the Copilot SDK when creating a session
+            // If the user lacks Copilot access, the SDK will throw an error at that point
             const { data: user } = await octokit.rest.users.getAuthenticated();
-            core.info('Token validated, Copilot access will be verified on first use by the SDK');
+            core.info('Token validated, Copilot access will be verified by SDK when creating session');
             return true;
         }
         catch (error) {
@@ -43466,7 +43467,8 @@ async function run() {
         const cliInstaller = new CopilotCLIInstaller();
         const cliPath = await cliInstaller.install(cliVersion);
         await cliInstaller.ensureServerRunning();
-        // Step 3: Configure MCP server for GitHub resources
+        // Step 3: Configure MCP (Model Context Protocol) server for GitHub resources
+        // This enables Copilot to access GitHub APIs (repos, issues, PRs, etc.) using the provided token
         const mcpConfigurator = new GitHubMCPConfigurator();
         await mcpConfigurator.configure({ token: githubToken });
         const mcpEnvVars = mcpConfigurator.getEnvironmentVariables();
@@ -43495,10 +43497,12 @@ async function run() {
         // Step 7: Send prompt and collect response
         let response = '';
         let isComplete = false;
+        // Timeout for Copilot response (5 minutes should be sufficient for most prompts)
+        const RESPONSE_TIMEOUT_MS = 5 * 60 * 1000;
         const done = new Promise((resolve, reject) => {
             const timeout = setTimeout(() => {
                 reject(new Error('Copilot request timed out after 5 minutes'));
-            }, 5 * 60 * 1000); // 5 minute timeout
+            }, RESPONSE_TIMEOUT_MS);
             session.on((event) => {
                 try {
                     if (event.type === 'assistant.message') {

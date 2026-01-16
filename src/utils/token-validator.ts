@@ -30,10 +30,11 @@ export class GitHubTokenValidator implements TokenValidator {
       const octokit = github.getOctokit(token);
       
       // Verify user has valid GitHub access
-      // The Copilot SDK will verify actual Copilot access on first use
+      // Note: Copilot-specific entitlements are verified by the Copilot SDK when creating a session
+      // If the user lacks Copilot access, the SDK will throw an error at that point
       const { data: user } = await octokit.rest.users.getAuthenticated();
       
-      core.info('Token validated, Copilot access will be verified on first use by the SDK');
+      core.info('Token validated, Copilot access will be verified by SDK when creating session');
       
       return true;
     } catch (error) {

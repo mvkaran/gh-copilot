@@ -35,7 +35,8 @@ async function run(): Promise<void> {
     const cliPath = await cliInstaller.install(cliVersion);
     await cliInstaller.ensureServerRunning();
 
-    // Step 3: Configure MCP server for GitHub resources
+    // Step 3: Configure MCP (Model Context Protocol) server for GitHub resources
+    // This enables Copilot to access GitHub APIs (repos, issues, PRs, etc.) using the provided token
     const mcpConfigurator = new GitHubMCPConfigurator();
     await mcpConfigurator.configure({ token: githubToken });
     const mcpEnvVars = mcpConfigurator.getEnvironmentVariables();
@@ -72,10 +73,13 @@ async function run(): Promise<void> {
     let response = '';
     let isComplete = false;
 
+    // Timeout for Copilot response (5 minutes should be sufficient for most prompts)
+    const RESPONSE_TIMEOUT_MS = 5 * 60 * 1000;
+
     const done = new Promise<void>((resolve, reject) => {
       const timeout = setTimeout(() => {
         reject(new Error('Copilot request timed out after 5 minutes'));
-      }, 5 * 60 * 1000); // 5 minute timeout
+      }, RESPONSE_TIMEOUT_MS);
 
       session.on((event) => {
         try {
