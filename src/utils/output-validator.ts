@@ -1,6 +1,5 @@
 import * as core from '@actions/core';
 import * as yaml from 'js-yaml';
-import Ajv from 'ajv';
 
 export interface ValidationResult {
   valid: boolean;
@@ -12,12 +11,6 @@ export interface OutputValidator {
 }
 
 export class FormatValidator implements OutputValidator {
-  private ajv: Ajv;
-
-  constructor() {
-    this.ajv = new Ajv({ allErrors: true });
-  }
-
   validate(content: string, format: string): ValidationResult {
     core.info(`Validating output format: ${format}`);
 

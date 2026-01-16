@@ -20,7 +20,7 @@ inputs:
     required: false
   
   model:
-    description: 'The Copilot model to use (e.g., gpt-4, gpt-3.5-turbo). If not specified, uses the default model'
+    description: 'The Copilot model to use. If not specified, uses the default model. Check GitHub Copilot documentation for available models'
     required: false
   
   output-format:

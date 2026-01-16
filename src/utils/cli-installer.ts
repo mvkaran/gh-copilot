@@ -31,15 +31,20 @@ export class CopilotCLIInstaller implements CLIInstaller {
       
       core.info(`Installing for platform: ${platform}, arch: ${arch}`);
       
+      // Validate version to prevent command injection
+      if (version !== 'latest' && !/^[\d.]+(-[\w.]+)?$/.test(version)) {
+        throw new Error(`Invalid CLI version format: ${version}`);
+      }
+      
       // Use npm to install @github/copilot-cli globally
-      const npmInstallCmd = version === 'latest' 
-        ? 'npm install -g @github/copilot-cli'
-        : `npm install -g @github/copilot-cli@${version}`;
+      const npmArgs = version === 'latest'
+        ? ['install', '-g', '@github/copilot-cli']
+        : ['install', '-g', `@github/copilot-cli@${version}`];
       
       let stdout = '';
       let stderr = '';
       
-      await exec.exec('bash', ['-c', npmInstallCmd], {
+      await exec.exec('npm', npmArgs, {
         listeners: {
           stdout: (data: Buffer) => {
             stdout += data.toString();

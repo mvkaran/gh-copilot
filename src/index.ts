@@ -1,6 +1,6 @@
 import * as core from '@actions/core';
 import * as fs from 'fs';
-import { CopilotClient } from '@github/copilot-sdk';
+import { CopilotClient, type SessionConfig } from '@github/copilot-sdk';
 import { CopilotCLIInstaller } from './utils/cli-installer';
 import { GitHubTokenValidator } from './utils/token-validator';
 import { ActionPromptProcessor } from './utils/prompt-processor';
@@ -60,7 +60,7 @@ async function run(): Promise<void> {
     core.info('Copilot client started');
 
     // Step 6: Create session with model if specified
-    const sessionOptions: any = {};
+    const sessionOptions: Partial<SessionConfig> = {};
     if (model) {
       sessionOptions.model = model;
     }
