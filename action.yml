@@ -1,0 +1,56 @@
+name: 'GitHub Copilot CLI Action'
+description: 'Use GitHub Copilot for various tasks in your workflows with flexible prompts and output formats'
+author: 'GitHub'
+
+branding:
+  icon: 'cpu'
+  color: 'blue'
+
+inputs:
+  github-token:
+    description: 'GitHub token for accessing Copilot API and GitHub resources'
+    required: true
+  
+  prompt:
+    description: 'The prompt text to send to Copilot. Can include GitHub Actions expressions like ${{ steps.step-id.outputs.output-name }}'
+    required: false
+  
+  prompt-file:
+    description: 'Path to a file containing the prompt. File content will be interpolated before sending to Copilot'
+    required: false
+  
+  model:
+    description: 'The Copilot model to use (e.g., gpt-4, gpt-3.5-turbo). If not specified, uses the default model'
+    required: false
+  
+  output-format:
+    description: 'Expected output format: text, json, yaml, markdown, or a custom format'
+    required: false
+    default: 'text'
+  
+  output-file:
+    description: 'Path to save the Copilot response to a file'
+    required: false
+  
+  cli-version:
+    description: 'Version of the Copilot CLI to install (e.g., 1.0.0, latest)'
+    required: false
+    default: 'latest'
+  
+  system-prompt:
+    description: 'Additional system prompt to provide context to Copilot. Will be combined with the default system prompt'
+    required: false
+
+outputs:
+  response:
+    description: 'The response from Copilot'
+  
+  validation-status:
+    description: 'Status of output format validation (valid, invalid, skipped)'
+  
+  validation-errors:
+    description: 'Any validation errors encountered during format validation'
+
+runs:
+  using: 'node20'
+  main: 'dist/index.js'
