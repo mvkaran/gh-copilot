@@ -1,0 +1,12 @@
+Generate comprehensive documentation for this repository.
+
+Include:
+- Project overview and purpose
+- Installation instructions
+- Usage examples
+- API reference (if applicable)
+- Configuration options
+- Contributing guidelines
+- License information
+
+Use clear markdown formatting with appropriate headers, code blocks, and lists.

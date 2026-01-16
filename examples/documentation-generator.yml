@@ -1,0 +1,97 @@
+name: Documentation Generator
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'src/**'
+      - '!docs/**'
+
+jobs:
+  generate-docs:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      
+      - name: Generate API documentation
+        id: api-docs
+        uses: mvkaran/copilot-cli@v1
+        with:
+          github-token: ${{ secrets.COPILOT_TOKEN }}
+          prompt: |
+            Analyze the source code in the src/ directory and generate comprehensive API documentation.
+            
+            Include:
+            - Overview of the API structure
+            - Each module/class with descriptions
+            - Public methods with parameters, return types, and examples
+            - Usage examples for common scenarios
+            - Configuration options
+            
+            Format as markdown suitable for a docs/ folder.
+          output-format: markdown
+          output-file: docs/API.md
+          model: gpt-4
+      
+      - name: Generate architecture documentation
+        id: arch-docs
+        uses: mvkaran/copilot-cli@v1
+        with:
+          github-token: ${{ secrets.COPILOT_TOKEN }}
+          prompt: |
+            Analyze this codebase and create architecture documentation.
+            
+            Include:
+            - High-level architecture overview
+            - Component diagram (in Mermaid syntax)
+            - Data flow
+            - Key design patterns used
+            - Dependencies and their purposes
+            
+            Format as markdown with Mermaid diagrams.
+          output-format: markdown
+          output-file: docs/ARCHITECTURE.md
+          model: gpt-4
+      
+      - name: Generate contributing guide
+        id: contrib-docs
+        uses: mvkaran/copilot-cli@v1
+        with:
+          github-token: ${{ secrets.COPILOT_TOKEN }}
+          prompt: |
+            Create a comprehensive CONTRIBUTING.md file for this project.
+            
+            Include:
+            - How to set up the development environment
+            - Code style guidelines
+            - How to run tests
+            - How to submit PRs
+            - Code review process
+            - Release process
+            
+            Be specific to this project's structure and tools.
+          output-format: markdown
+          output-file: CONTRIBUTING.md
+          model: gpt-4
+      
+      - name: Commit documentation
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          
+          git add docs/ CONTRIBUTING.md
+          
+          if git diff --staged --quiet; then
+            echo "No documentation changes to commit"
+          else
+            git commit -m "docs: Auto-generate documentation [skip ci]"
+            git push
+            echo "Documentation updated and pushed"
+          fi

@@ -1,0 +1,122 @@
+name: Test Copilot CLI Action
+
+on:
+  workflow_dispatch:
+    inputs:
+      prompt:
+        description: 'Prompt to send to Copilot'
+        required: false
+        default: 'Explain what this repository does and what the main features are'
+      output-format:
+        description: 'Output format (text, json, yaml, markdown)'
+        required: false
+        default: 'text'
+
+jobs:
+  test-inline-prompt:
+    runs-on: ubuntu-latest
+    name: Test with inline prompt
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Test Copilot Action
+        id: copilot
+        uses: ./
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          prompt: ${{ github.event.inputs.prompt || 'Explain what this GitHub Action does in 3 sentences' }}
+          output-format: ${{ github.event.inputs.output-format || 'text' }}
+      
+      - name: Display Results
+        run: |
+          echo "### Copilot Response" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+          echo "${{ steps.copilot.outputs.response }}" >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Validation Status:** ${{ steps.copilot.outputs.validation-status }}" >> $GITHUB_STEP_SUMMARY
+
+  test-file-prompt:
+    runs-on: ubuntu-latest
+    name: Test with file prompt
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Create prompt file
+        run: |
+          cat > prompt.txt << 'EOF'
+          Analyze this GitHub Action repository and provide:
+          1. A brief description of what it does
+          2. Key features
+          3. Main technologies used
+          
+          Format your response as markdown.
+          EOF
+      
+      - name: Test Copilot Action with file
+        id: copilot-file
+        uses: ./
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          prompt-file: prompt.txt
+          output-format: markdown
+          output-file: analysis.md
+      
+      - name: Display Results
+        run: |
+          echo "### Copilot File Response" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          cat analysis.md >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Validation Status:** ${{ steps.copilot-file.outputs.validation-status }}" >> $GITHUB_STEP_SUMMARY
+
+  test-json-output:
+    runs-on: ubuntu-latest
+    name: Test with JSON output
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Test JSON Output
+        id: copilot-json
+        uses: ./
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          prompt: |
+            Provide information about this repository in JSON format with these keys:
+            - "name": repository name
+            - "purpose": brief description
+            - "features": array of main features
+            - "technologies": array of technologies used
+          output-format: json
+      
+      - name: Parse and Display JSON
+        run: |
+          echo "### JSON Response" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`json" >> $GITHUB_STEP_SUMMARY
+          echo '${{ steps.copilot-json.outputs.response }}' | jq '.' >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Validation Status:** ${{ steps.copilot-json.outputs.validation-status }}" >> $GITHUB_STEP_SUMMARY
+
+  test-with-model:
+    runs-on: ubuntu-latest
+    name: Test with specific model
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Test with GPT-4
+        id: copilot-gpt4
+        uses: ./
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          prompt: "Write a haiku about GitHub Actions and AI collaboration"
+          model: gpt-4
+          output-format: text
+      
+      - name: Display Results
+        run: |
+          echo "### Haiku from GPT-4" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "${{ steps.copilot-gpt4.outputs.response }}" >> $GITHUB_STEP_SUMMARY
