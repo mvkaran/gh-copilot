@@ -1,0 +1,126 @@
+name: AI Issue Triage
+
+on:
+  issues:
+    types: [opened]
+
+jobs:
+  triage-issue:
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      contents: read
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Analyze and triage issue
+        id: triage
+        uses: mvkaran/copilot-cli@v1
+        with:
+          github-token: ${{ secrets.COPILOT_TOKEN }}
+          prompt: |
+            Analyze this GitHub issue and determine appropriate labels and priority:
+            
+            Title: ${{ github.event.issue.title }}
+            Body: ${{ github.event.issue.body }}
+            Author: ${{ github.event.issue.user.login }}
+            
+            Based on the content, suggest:
+            1. Type labels (bug, feature, documentation, question, etc.)
+            2. Priority (high, medium, low)
+            3. Area/component labels based on the codebase
+            4. Any additional relevant labels
+            
+            Consider:
+            - Keywords in title and description
+            - Urgency indicators
+            - Technical complexity
+            - User impact
+          output-format: json
+          output-schema: |
+            {
+              "labels": ["string array of label names"],
+              "priority": "high|medium|low",
+              "reasoning": "brief explanation for the suggested labels",
+              "needs_info": boolean,
+              "suggested_assignees": ["array of GitHub usernames if applicable"]
+            }
+          system-prompt: |
+            You are an expert project maintainer who understands issue categorization.
+            Base your suggestions on common GitHub repository practices.
+            Be conservative with priority assignments - only mark as high if truly urgent.
+      
+      - name: Parse triage results
+        if: steps.triage.outputs.validation-status == 'valid'
+        id: parse
+        run: |
+          echo '${{ steps.triage.outputs.response }}' > triage.json
+          cat triage.json
+          
+          # Extract labels
+          LABELS=$(jq -r '.labels | join(",")' triage.json)
+          PRIORITY=$(jq -r '.priority' triage.json)
+          NEEDS_INFO=$(jq -r '.needs_info' triage.json)
+          REASONING=$(jq -r '.reasoning' triage.json)
+          
+          echo "labels=$LABELS" >> $GITHUB_OUTPUT
+          echo "priority=$PRIORITY" >> $GITHUB_OUTPUT
+          echo "needs_info=$NEEDS_INFO" >> $GITHUB_OUTPUT
+          echo "reasoning<<EOF" >> $GITHUB_OUTPUT
+          echo "$REASONING" >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+      
+      - name: Add labels to issue
+        if: steps.parse.outputs.labels != ''
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const labels = '${{ steps.parse.outputs.labels }}'.split(',').filter(l => l);
+            const priority = '${{ steps.parse.outputs.priority }}';
+            
+            // Add priority as a label
+            if (priority) {
+              labels.push(`priority: ${priority}`);
+            }
+            
+            await github.rest.issues.addLabels({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              labels: labels
+            });
+      
+      - name: Add triage comment
+        if: steps.triage.outputs.validation-status == 'valid'
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const needsInfo = '${{ steps.parse.outputs.needs_info }}' === 'true';
+            const reasoning = `${{ steps.parse.outputs.reasoning }}`;
+            
+            let comment = '## 🤖 Automated Triage\n\n';
+            comment += `**Analysis:** ${reasoning}\n\n`;
+            
+            if (needsInfo) {
+              comment += '⚠️ **Additional Information Needed**\n\n';
+              comment += 'Please provide more details to help us better understand and address this issue.\n\n';
+            }
+            
+            comment += '---\n*This issue was automatically triaged by AI. Labels may be adjusted by maintainers.*';
+            
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: comment
+            });
+      
+      - name: Handle validation errors
+        if: steps.triage.outputs.validation-status != 'valid'
+        run: |
+          echo "Triage validation failed: ${{ steps.triage.outputs.validation-errors }}"
+          echo "Manual triage required for this issue"

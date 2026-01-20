@@ -4,7 +4,7 @@ import * as path from 'path';
 
 export interface PromptProcessor {
   processPrompt(promptText?: string, promptFile?: string): Promise<string>;
-  buildSystemPrompt(outputFormat: string, additionalContext?: string): string;
+  buildSystemPrompt(outputFormat: string, outputSchema?: string, additionalContext?: string): string;
 }
 
 export class ActionPromptProcessor implements PromptProcessor {
@@ -41,7 +41,7 @@ export class ActionPromptProcessor implements PromptProcessor {
     return finalPrompt;
   }
 
-  buildSystemPrompt(outputFormat: string, additionalContext?: string): string {
+  buildSystemPrompt(outputFormat: string, outputSchema?: string, additionalContext?: string): string {
     const basePrompt = `You are GitHub Copilot running in a GitHub Actions workflow environment.
 
 IMPORTANT INSTRUCTIONS:
@@ -62,6 +62,14 @@ OUTPUT FORMAT: JSON
 - Ensure proper escaping of special characters
 - Use proper JSON data types (strings, numbers, booleans, arrays, objects)
 `;
+        if (outputSchema) {
+          formatInstructions += `
+REQUIRED JSON STRUCTURE:
+${outputSchema}
+
+Your response must conform exactly to this structure.
+`;
+        }
         break;
       
       case 'yaml':
@@ -72,6 +80,14 @@ OUTPUT FORMAT: YAML
 - Use proper YAML indentation (2 spaces)
 - Follow YAML syntax strictly
 `;
+        if (outputSchema) {
+          formatInstructions += `
+REQUIRED YAML STRUCTURE:
+${outputSchema}
+
+Your response must conform exactly to this structure.
+`;
+        }
         break;
       
       case 'markdown':
@@ -81,6 +97,12 @@ OUTPUT FORMAT: Markdown
 - Use appropriate headers, lists, and formatting
 - Ensure links and code blocks are properly formatted
 `;
+        if (outputSchema) {
+          formatInstructions += `
+REQUIRED STRUCTURE:
+${outputSchema}
+`;
+        }
         break;
       
       case 'text':
@@ -90,6 +112,12 @@ OUTPUT FORMAT: Plain Text
 - Your response should be clear and well-structured
 - Use appropriate line breaks and formatting for readability
 `;
+        if (outputSchema) {
+          formatInstructions += `
+REQUIRED STRUCTURE:
+${outputSchema}
+`;
+        }
         break;
     }
 

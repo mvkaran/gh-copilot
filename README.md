@@ -6,6 +6,7 @@ A reusable GitHub Action that enables you to use GitHub Copilot for various task
 
 - **Flexible Prompts**: Specify prompts as inline text or from files with full GitHub Actions expression interpolation support
 - **Model Selection**: Choose specific Copilot models for your tasks
+- **Structured Output**: Use output-schema to specify exact JSON/YAML/Markdown structure for reliable, parseable responses
 - **Output Format Validation**: Validate responses in JSON, YAML, Markdown, or plain text with automatic syntax checking
 - **CLI Version Management**: Install and use specific versions of the Copilot CLI
 - **Token Validation**: Verify GitHub token validity and Copilot access before execution
@@ -37,22 +38,50 @@ A reusable GitHub Action that enables you to use GitHub Copilot for various task
     output-file: docs/generated.md
 ```
 
-### With Model Selection and JSON Output
+### With Model Selection and Structured JSON Output
 
 ```yaml
-- name: Analyze Code
+- name: Analyze Issue
   uses: mvkaran/copilot-cli@v1
   id: analyze
   with:
-    github-token: ${{ secrets.GITHUB_TOKEN }}
-    prompt: "Analyze the code changes in this PR and provide a JSON report with keys: summary, issues, recommendations"
+    github-token: ${{ secrets.COPILOT_TOKEN }}
+    prompt: "Analyze this issue and suggest labels and priority"
     model: gpt-4
     output-format: json
+    output-schema: |
+      {
+        "labels": ["array of suggested labels"],
+        "priority": "high|medium|low",
+        "reasoning": "explanation for suggestions"
+      }
 
 - name: Process Results
+  if: steps.analyze.outputs.validation-status == 'valid'
   run: |
-    echo "Analysis: ${{ steps.analyze.outputs.response }}"
-    echo "Validation: ${{ steps.analyze.outputs.validation-status }}"
+    echo '${{ steps.analyze.outputs.response }}' | jq '.labels[]'
+```
+
+### With Output Schema for Structured Data
+
+The `output-schema` parameter ensures Copilot returns data in your exact required structure:
+
+```yaml
+- name: Triage Issue
+  uses: mvkaran/copilot-cli@v1
+  with:
+    github-token: ${{ secrets.COPILOT_TOKEN }}
+    prompt: |
+      Analyze issue #${{ github.event.issue.number }}
+      Title: ${{ github.event.issue.title }}
+    output-format: json
+    output-schema: |
+      {
+        "type": "bug|feature|documentation|question",
+        "severity": "critical|high|medium|low",
+        "affected_areas": ["string array"],
+        "needs_more_info": boolean
+      }
 ```
 
 ### With Interpolated Variables
@@ -142,6 +171,7 @@ jobs:
 | `prompt-file` | No* | - | Path to a file containing the prompt. Content will be interpolated before sending |
 | `model` | No | (default) | The Copilot model to use (e.g., `gpt-4`, `gpt-3.5-turbo`) |
 | `output-format` | No | `text` | Expected output format: `text`, `json`, `yaml`, or `markdown` |
+| `output-schema` | No | - | Schema or structure specification for the output. For JSON, provide the expected JSON structure. For YAML, provide the expected YAML structure. This will be included in the prompt to guide Copilot and ensure structured responses |
 | `output-file` | No | - | Path to save the Copilot response to a file |
 | `cli-version` | No | `latest` | Version of the Copilot CLI to install (e.g., `1.0.0`, `latest`) |
 | `system-prompt` | No | - | Additional system prompt to provide context. Combined with default system prompt |
@@ -156,7 +186,7 @@ jobs:
 | `validation-status` | Status of output format validation: `valid`, `invalid`, or `error` |
 | `validation-errors` | Any validation errors encountered during format validation |
 
-## Output Format Validation
+## Output Format and Schema
 
 The action validates responses based on the specified `output-format`:
 
@@ -164,6 +194,63 @@ The action validates responses based on the specified `output-format`:
 - **yaml**: Validates YAML syntax using `js-yaml`
 - **markdown**: Basic validation (non-empty content)
 - **text**: No validation (always valid)
+
+### Using Output Schema for Structured Data
+
+The `output-schema` parameter is crucial for getting reliable, structured responses. When specified, the schema is included in the system prompt to guide Copilot:
+
+```yaml
+output-format: json
+output-schema: |
+  {
+    "field1": "description of field1",
+    "field2": ["array of items"],
+    "nested": {
+      "subfield": "value"
+    }
+  }
+```
+
+**Benefits:**
+- Ensures consistent response structure
+- Makes parsing more reliable
+- Reduces validation errors
+- Documents expected output format
+
+**Examples:**
+
+For JSON:
+```yaml
+output-schema: |
+  {
+    "labels": ["bug", "feature"],
+    "priority": "high|medium|low",
+    "reasoning": "string explanation"
+  }
+```
+
+For YAML:
+```yaml
+output-schema: |
+  metadata:
+    version: "1.0"
+    type: "analysis"
+  results:
+    - item: "string"
+      score: 0-100
+```
+
+For Markdown:
+```yaml
+output-schema: |
+  # Title
+  
+  ## Section 1
+  Content here
+  
+  ## Section 2
+  Content here
+```
 
 If validation fails, the action:
 1. Sets `validation-status` to `invalid`
@@ -208,27 +295,80 @@ The MCP server is configured automatically - you don't need any additional setup
 
 ## Examples by Use Case
 
-### 1. Code Review Assistant
+### 1. Issue Triage and Labeling
 
 ```yaml
 - uses: mvkaran/copilot-cli@v1
   with:
-    github-token: ${{ secrets.GITHUB_TOKEN }}
-    prompt: "Review the changes in this PR and identify potential bugs or improvements"
-    output-format: markdown
-```
-
-### 2. Test Case Generator
-
-```yaml
-- uses: mvkaran/copilot-cli@v1
-  with:
-    github-token: ${{ secrets.GITHUB_TOKEN }}
-    prompt: "Generate unit tests for the modified files in JSON format with structure: {file: string, tests: string[]}"
+    github-token: ${{ secrets.COPILOT_TOKEN }}
+    prompt: "Analyze this issue and suggest appropriate labels and priority"
     output-format: json
+    output-schema: |
+      {
+        "labels": ["array of label names"],
+        "priority": "high|medium|low",
+        "reasoning": "brief explanation"
+      }
 ```
 
-### 3. Release Notes Generator
+### 2. Issue Discussion Summarizer
+
+```yaml
+- uses: mvkaran/copilot-cli@v1
+  with:
+    github-token: ${{ secrets.COPILOT_TOKEN }}
+    prompt: "Summarize this lengthy issue discussion into a TLDR"
+    output-format: markdown
+    output-schema: |
+      # TLDR
+      
+      ## Overview
+      [summary]
+      
+      ## Key Points
+      - [point 1]
+      
+      ## Next Steps
+      - [action 1]
+```
+
+### 3. CODEOWNERS Suggester
+
+```yaml
+- uses: mvkaran/copilot-cli@v1
+  with:
+    github-token: ${{ secrets.COPILOT_TOKEN }}
+    prompt: "Analyze new files in this PR and suggest CODEOWNERS entries"
+    output-format: json
+    output-schema: |
+      {
+        "suggestions": [
+          {
+            "pattern": "path/*",
+            "owners": ["@username"],
+            "reasoning": "why"
+          }
+        ]
+      }
+```
+
+### 4. PR Dependency Analyzer
+
+```yaml
+- uses: mvkaran/copilot-cli@v1
+  with:
+    github-token: ${{ secrets.COPILOT_TOKEN }}
+    prompt: "Identify dependencies and conflicts for this PR"
+    output-format: json
+    output-schema: |
+      {
+        "depends_on": [{"type": "issue|pr", "number": 123}],
+        "conflicts_with": [{"pr_number": 456, "severity": "high"}],
+        "merge_risk": "low|medium|high"
+      }
+```
+
+### 5. Release Notes Generator
 
 ```yaml
 - uses: mvkaran/copilot-cli@v1

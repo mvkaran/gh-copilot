@@ -15,6 +15,7 @@ async function run(): Promise<void> {
     const promptFile = core.getInput('prompt-file');
     const model = core.getInput('model');
     const outputFormat = core.getInput('output-format') || 'text';
+    const outputSchema = core.getInput('output-schema');
     const outputFile = core.getInput('output-file');
     const cliVersion = core.getInput('cli-version') || 'latest';
     const systemPrompt = core.getInput('system-prompt');
@@ -23,6 +24,9 @@ async function run(): Promise<void> {
     core.info(`Output format: ${outputFormat}`);
     if (model) {
       core.info(`Model: ${model}`);
+    }
+    if (outputSchema) {
+      core.info('Output schema provided for structured response');
     }
 
     // Step 1: Validate GitHub token and Copilot access
@@ -49,7 +53,7 @@ async function run(): Promise<void> {
     // Step 4: Process prompt
     const promptProcessor = new ActionPromptProcessor();
     const userPrompt = await promptProcessor.processPrompt(promptText, promptFile);
-    const fullSystemPrompt = promptProcessor.buildSystemPrompt(outputFormat, systemPrompt);
+    const fullSystemPrompt = promptProcessor.buildSystemPrompt(outputFormat, outputSchema, systemPrompt);
 
     // Step 5: Initialize Copilot client
     core.info('Initializing Copilot client...');

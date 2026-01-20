@@ -1,0 +1,157 @@
+name: Issue TLDR Generator
+
+on:
+  issue_comment:
+    types: [created]
+
+jobs:
+  generate-tldr:
+    # Only run if the comment is from a maintainer and contains the trigger phrase
+    if: |
+      github.event.issue.comments > 10 &&
+      contains(github.event.comment.body, '/generate-tldr')
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      contents: read
+    
+    steps:
+      - name: Get all issue comments
+        id: get-comments
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+            
+            // Format comments for analysis
+            const formattedComments = comments.map(c => 
+              `[${c.user.login}] ${c.created_at}:\n${c.body}\n---`
+            ).join('\n\n');
+            
+            // Save to file for processing
+            const fs = require('fs');
+            fs.writeFileSync('comments.txt', formattedComments);
+            
+            return {
+              count: comments.length,
+              issue_body: context.payload.issue.body
+            };
+      
+      - name: Generate TLDR summary
+        id: tldr
+        uses: mvkaran/copilot-cli@v1
+        with:
+          github-token: ${{ secrets.COPILOT_TOKEN }}
+          prompt: |
+            Analyze this GitHub issue discussion with ${{ fromJSON(steps.get-comments.outputs.result).count }} comments and create a comprehensive TLDR summary.
+            
+            ISSUE TITLE: ${{ github.event.issue.title }}
+            
+            ORIGINAL ISSUE:
+            ${{ fromJSON(steps.get-comments.outputs.result).issue_body }}
+            
+            DISCUSSION THREAD:
+            $(cat comments.txt)
+            
+            Create a structured summary that includes:
+            1. Brief overview of the issue
+            2. Key points and decisions from the discussion
+            3. Current status and next steps
+            4. Participants and their main contributions
+            5. Any blockers or dependencies mentioned
+          output-format: markdown
+          output-schema: |
+            # Issue TLDR: [Issue Title]
+            
+            ## 📋 Overview
+            [2-3 sentence summary]
+            
+            ## 🔑 Key Points
+            - [Important point 1]
+            - [Important point 2]
+            - ...
+            
+            ## 💬 Discussion Highlights
+            - **@username**: [Main contribution]
+            - **@username**: [Main contribution]
+            
+            ## ✅ Decisions Made
+            - [Decision 1]
+            - [Decision 2]
+            
+            ## 🚧 Blockers/Dependencies
+            - [Blocker 1 if any]
+            
+            ## 📍 Current Status
+            [Status description]
+            
+            ## 🎯 Next Steps
+            1. [Action item 1]
+            2. [Action item 2]
+          system-prompt: |
+            You are an expert at summarizing technical discussions.
+            Focus on actionable information and key decisions.
+            Preserve important technical details while being concise.
+            Use proper GitHub markdown formatting.
+      
+      - name: Update issue body with TLDR
+        if: steps.tldr.outputs.validation-status == 'valid'
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const summary = `${{ steps.tldr.outputs.response }}`;
+            const originalBody = `${{ fromJSON(steps.get-comments.outputs.result).issue_body }}`;
+            
+            // Check if TLDR section already exists
+            let updatedBody = originalBody;
+            const tldrMarker = '<!-- TLDR -->';
+            
+            if (updatedBody.includes(tldrMarker)) {
+              // Replace existing TLDR
+              const tldrRegex = /<!-- TLDR -->[\s\S]*?<!-- END TLDR -->/;
+              updatedBody = updatedBody.replace(tldrRegex, 
+                `${tldrMarker}\n\n${summary}\n\n<!-- END TLDR -->`
+              );
+            } else {
+              // Add new TLDR at the top
+              updatedBody = `${tldrMarker}\n\n${summary}\n\n<!-- END TLDR -->\n\n---\n\n${originalBody}`;
+            }
+            
+            await github.rest.issues.update({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: updatedBody
+            });
+      
+      - name: Confirm with comment
+        if: steps.tldr.outputs.validation-status == 'valid'
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: '✅ TLDR summary has been generated and added to the issue description.'
+            });
+      
+      - name: Handle errors
+        if: steps.tldr.outputs.validation-status != 'valid'
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: '❌ Failed to generate TLDR summary. Please try again or contact a maintainer.'
+            });

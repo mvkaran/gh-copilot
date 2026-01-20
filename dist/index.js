@@ -39422,7 +39422,7 @@ class ActionPromptProcessor {
         core.debug(`Processed prompt (first 100 chars): ${finalPrompt.substring(0, 100)}...`);
         return finalPrompt;
     }
-    buildSystemPrompt(outputFormat, additionalContext) {
+    buildSystemPrompt(outputFormat, outputSchema, additionalContext) {
         const basePrompt = `You are GitHub Copilot running in a GitHub Actions workflow environment.
 
 IMPORTANT INSTRUCTIONS:
@@ -39441,6 +39441,14 @@ OUTPUT FORMAT: JSON
 - Ensure proper escaping of special characters
 - Use proper JSON data types (strings, numbers, booleans, arrays, objects)
 `;
+                if (outputSchema) {
+                    formatInstructions += `
+REQUIRED JSON STRUCTURE:
+${outputSchema}
+
+Your response must conform exactly to this structure.
+`;
+                }
                 break;
             case 'yaml':
                 formatInstructions = `
@@ -39450,6 +39458,14 @@ OUTPUT FORMAT: YAML
 - Use proper YAML indentation (2 spaces)
 - Follow YAML syntax strictly
 `;
+                if (outputSchema) {
+                    formatInstructions += `
+REQUIRED YAML STRUCTURE:
+${outputSchema}
+
+Your response must conform exactly to this structure.
+`;
+                }
                 break;
             case 'markdown':
                 formatInstructions = `
@@ -39458,6 +39474,12 @@ OUTPUT FORMAT: Markdown
 - Use appropriate headers, lists, and formatting
 - Ensure links and code blocks are properly formatted
 `;
+                if (outputSchema) {
+                    formatInstructions += `
+REQUIRED STRUCTURE:
+${outputSchema}
+`;
+                }
                 break;
             case 'text':
             default:
@@ -39466,6 +39488,12 @@ OUTPUT FORMAT: Plain Text
 - Your response should be clear and well-structured
 - Use appropriate line breaks and formatting for readability
 `;
+                if (outputSchema) {
+                    formatInstructions += `
+REQUIRED STRUCTURE:
+${outputSchema}
+`;
+                }
                 break;
         }
         let fullPrompt = basePrompt + formatInstructions;
@@ -43451,6 +43479,7 @@ async function run() {
         const promptFile = core.getInput('prompt-file');
         const model = core.getInput('model');
         const outputFormat = core.getInput('output-format') || 'text';
+        const outputSchema = core.getInput('output-schema');
         const outputFile = core.getInput('output-file');
         const cliVersion = core.getInput('cli-version') || 'latest';
         const systemPrompt = core.getInput('system-prompt');
@@ -43458,6 +43487,9 @@ async function run() {
         core.info(`Output format: ${outputFormat}`);
         if (model) {
             core.info(`Model: ${model}`);
+        }
+        if (outputSchema) {
+            core.info('Output schema provided for structured response');
         }
         // Step 1: Validate GitHub token and Copilot access
         const tokenValidator = new GitHubTokenValidator();
@@ -43479,7 +43511,7 @@ async function run() {
         // Step 4: Process prompt
         const promptProcessor = new ActionPromptProcessor();
         const userPrompt = await promptProcessor.processPrompt(promptText, promptFile);
-        const fullSystemPrompt = promptProcessor.buildSystemPrompt(outputFormat, systemPrompt);
+        const fullSystemPrompt = promptProcessor.buildSystemPrompt(outputFormat, outputSchema, systemPrompt);
         // Step 5: Initialize Copilot client
         core.info('Initializing Copilot client...');
         const client = new CopilotClient({

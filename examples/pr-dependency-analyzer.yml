@@ -1,0 +1,247 @@
+name: PR Dependency Analyzer
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+jobs:
+  analyze-dependencies:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: read
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      
+      - name: Get PR files and changes
+        id: pr-changes
+        run: |
+          git fetch origin ${{ github.event.pull_request.base.ref }}
+          
+          # Get changed files
+          git diff --name-only origin/${{ github.event.pull_request.base.ref }}...HEAD > changed_files.txt
+          
+          # Get file stats
+          git diff --stat origin/${{ github.event.pull_request.base.ref }}...HEAD > diff_stats.txt
+          
+          # Get commit messages
+          git log --oneline origin/${{ github.event.pull_request.base.ref }}..HEAD > commits.txt
+      
+      - name: Search for related issues and PRs
+        id: search-related
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const fs = require('fs');
+            const changedFiles = fs.readFileSync('changed_files.txt', 'utf8');
+            
+            // Search for open issues that might be related
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 100
+            });
+            
+            // Search for other open PRs
+            const { data: prs } = await github.rest.pulls.list({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 50
+            });
+            
+            // Filter out current PR
+            const otherPRs = prs.filter(pr => pr.number !== context.issue.number);
+            
+            fs.writeFileSync('related_issues.json', JSON.stringify(issues, null, 2));
+            fs.writeFileSync('other_prs.json', JSON.stringify(otherPRs, null, 2));
+            
+            return {
+              issue_count: issues.length,
+              pr_count: otherPRs.length
+            };
+      
+      - name: Analyze dependencies and conflicts
+        id: analyze
+        uses: mvkaran/copilot-cli@v1
+        with:
+          github-token: ${{ secrets.COPILOT_TOKEN }}
+          prompt: |
+            Analyze this pull request for dependencies, conflicts, and related work:
+            
+            PR DETAILS:
+            Title: ${{ github.event.pull_request.title }}
+            Description: ${{ github.event.pull_request.body }}
+            Author: ${{ github.event.pull_request.user.login }}
+            
+            CHANGES:
+            $(cat changed_files.txt)
+            
+            COMMITS:
+            $(cat commits.txt)
+            
+            DIFF STATS:
+            $(cat diff_stats.txt)
+            
+            OPEN ISSUES (showing key fields):
+            $(jq '.[] | {number, title, labels: [.labels[].name]}' related_issues.json | head -100)
+            
+            OTHER OPEN PRs:
+            $(jq '.[] | {number, title, changed_files: .changed_files}' other_prs.json | head -50)
+            
+            Analyze and identify:
+            1. Issues that this PR might resolve (look for keywords like "fixes", "closes", "resolves" in commits/PR description)
+            2. Other PRs that touch the same files (potential conflicts)
+            3. Issues that should be completed before this PR
+            4. Issues that depend on this PR being merged first
+            5. Potential merge conflicts or integration concerns
+          output-format: json
+          output-schema: |
+            {
+              "resolves_issues": [
+                {
+                  "issue_number": 123,
+                  "confidence": "high|medium|low",
+                  "reasoning": "why this PR resolves this issue"
+                }
+              ],
+              "conflicts_with_prs": [
+                {
+                  "pr_number": 456,
+                  "conflict_type": "file_overlap|feature_overlap|approach_conflict",
+                  "severity": "high|medium|low",
+                  "details": "description of the conflict"
+                }
+              ],
+              "depends_on": [
+                {
+                  "type": "issue|pr",
+                  "number": 789,
+                  "reason": "why this is a dependency"
+                }
+              ],
+              "blocks": [
+                {
+                  "type": "issue|pr",
+                  "number": 101,
+                  "reason": "why this blocks that work"
+                }
+              ],
+              "recommendations": [
+                "actionable recommendation 1",
+                "actionable recommendation 2"
+              ],
+              "merge_risk": "low|medium|high",
+              "merge_risk_reason": "explanation of risk level"
+            }
+          system-prompt: |
+            You are an expert at software project management and dependency analysis.
+            Be thorough but practical in identifying dependencies.
+            Only flag high-confidence relationships to avoid noise.
+            Consider both technical and logical dependencies.
+      
+      - name: Generate dependency report
+        if: steps.analyze.outputs.validation-status == 'valid'
+        id: report
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const analysis = JSON.parse(`${{ steps.analyze.outputs.response }}`);
+            
+            let comment = '## 🔍 PR Dependency Analysis\n\n';
+            
+            // Resolves issues
+            if (analysis.resolves_issues && analysis.resolves_issues.length > 0) {
+              comment += '### ✅ May Resolve Issues\n\n';
+              for (const item of analysis.resolves_issues) {
+                comment += `- #${item.issue_number} (${item.confidence} confidence): ${item.reasoning}\n`;
+              }
+              comment += '\n';
+            }
+            
+            // Conflicts
+            if (analysis.conflicts_with_prs && analysis.conflicts_with_prs.length > 0) {
+              comment += '### ⚠️ Potential Conflicts\n\n';
+              for (const conflict of analysis.conflicts_with_prs) {
+                const emoji = conflict.severity === 'high' ? '🔴' : conflict.severity === 'medium' ? '🟡' : '🟢';
+                comment += `- ${emoji} #${conflict.pr_number} (${conflict.conflict_type}): ${conflict.details}\n`;
+              }
+              comment += '\n';
+            }
+            
+            // Dependencies
+            if (analysis.depends_on && analysis.depends_on.length > 0) {
+              comment += '### 🔗 Depends On\n\n';
+              for (const dep of analysis.depends_on) {
+                comment += `- #${dep.number} (${dep.type}): ${dep.reason}\n`;
+              }
+              comment += '\n';
+            }
+            
+            // Blocks
+            if (analysis.blocks && analysis.blocks.length > 0) {
+              comment += '### 🚧 Blocks\n\n';
+              for (const block of analysis.blocks) {
+                comment += `- #${block.number} (${block.type}): ${block.reason}\n`;
+              }
+              comment += '\n';
+            }
+            
+            // Merge risk
+            const riskEmoji = analysis.merge_risk === 'high' ? '🔴' : 
+                             analysis.merge_risk === 'medium' ? '🟡' : '🟢';
+            comment += `### ${riskEmoji} Merge Risk: ${analysis.merge_risk}\n\n`;
+            comment += `${analysis.merge_risk_reason}\n\n`;
+            
+            // Recommendations
+            if (analysis.recommendations && analysis.recommendations.length > 0) {
+              comment += '### 💡 Recommendations\n\n';
+              for (const rec of analysis.recommendations) {
+                comment += `- ${rec}\n`;
+              }
+              comment += '\n';
+            }
+            
+            comment += '---\n';
+            comment += '*This analysis was generated by AI. Please verify dependencies manually.*';
+            
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: comment
+            });
+            
+            // Add labels based on analysis
+            const labels = [];
+            if (analysis.depends_on && analysis.depends_on.length > 0) {
+              labels.push('has-dependencies');
+            }
+            if (analysis.conflicts_with_prs && analysis.conflicts_with_prs.length > 0) {
+              labels.push('potential-conflicts');
+            }
+            if (analysis.merge_risk === 'high') {
+              labels.push('high-risk');
+            }
+            
+            if (labels.length > 0) {
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                labels: labels
+              });
+            }
+      
+      - name: Handle validation errors
+        if: steps.analyze.outputs.validation-status != 'valid'
+        run: |
+          echo "Dependency analysis failed: ${{ steps.analyze.outputs.validation-errors }}"

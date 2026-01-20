@@ -1,0 +1,189 @@
+name: Suggest CODEOWNERS for New Files
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+
+jobs:
+  suggest-codeowners:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    
+    steps:
+      - name: Checkout PR branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      
+      - name: Checkout base branch for comparison
+        run: |
+          git fetch origin ${{ github.event.pull_request.base.ref }}
+          git diff --name-only origin/${{ github.event.pull_request.base.ref }}...HEAD > changed_files.txt
+      
+      - name: Get CODEOWNERS file
+        id: get-codeowners
+        run: |
+          if [ -f .github/CODEOWNERS ]; then
+            echo "exists=true" >> $GITHUB_OUTPUT
+            cat .github/CODEOWNERS > current_codeowners.txt
+          elif [ -f CODEOWNERS ]; then
+            echo "exists=true" >> $GITHUB_OUTPUT
+            cat CODEOWNERS > current_codeowners.txt
+          else
+            echo "exists=false" >> $GITHUB_OUTPUT
+            echo "# CODEOWNERS" > current_codeowners.txt
+          fi
+      
+      - name: Check for files without coverage
+        id: check-coverage
+        run: |
+          # Get all new files and directories
+          NEW_FILES=$(git diff --name-only --diff-filter=A origin/${{ github.event.pull_request.base.ref }}...HEAD)
+          
+          if [ -z "$NEW_FILES" ]; then
+            echo "uncovered_files=" >> $GITHUB_OUTPUT
+            echo "has_uncovered=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+          
+          # Save new files
+          echo "$NEW_FILES" > new_files.txt
+          
+          # Check if CODEOWNERS covers these files
+          UNCOVERED=""
+          while IFS= read -r file; do
+            # Simple check - in production you'd want more sophisticated matching
+            DIRNAME=$(dirname "$file")
+            if ! grep -q "$DIRNAME" current_codeowners.txt && ! grep -q "$file" current_codeowners.txt; then
+              UNCOVERED="$UNCOVERED$file\n"
+            fi
+          done < new_files.txt
+          
+          if [ -n "$UNCOVERED" ]; then
+            echo "$UNCOVERED" > uncovered_files.txt
+            echo "has_uncovered=true" >> $GITHUB_OUTPUT
+            echo "Uncovered files found"
+          else
+            echo "has_uncovered=false" >> $GITHUB_OUTPUT
+            echo "All files covered"
+          fi
+      
+      - name: Analyze and suggest CODEOWNERS
+        if: steps.check-coverage.outputs.has_uncovered == 'true'
+        id: suggest
+        uses: mvkaran/copilot-cli@v1
+        with:
+          github-token: ${{ secrets.COPILOT_TOKEN }}
+          prompt: |
+            Analyze these new files in a pull request and suggest appropriate code owners:
+            
+            PR Title: ${{ github.event.pull_request.title }}
+            PR Author: ${{ github.event.pull_request.user.login }}
+            
+            NEW FILES NOT COVERED BY CODEOWNERS:
+            $(cat uncovered_files.txt)
+            
+            FILE CONTENTS SAMPLE (first 50 lines of each):
+            $(for file in $(cat uncovered_files.txt); do
+              if [ -f "$file" ]; then
+                echo "=== $file ==="
+                head -50 "$file"
+                echo ""
+              fi
+            done)
+            
+            EXISTING CODEOWNERS:
+            $(cat current_codeowners.txt)
+            
+            Based on:
+            1. File paths and naming conventions
+            2. Technology/language used
+            3. Similar patterns in existing CODEOWNERS
+            4. Code content and purpose
+            
+            Suggest:
+            - Appropriate owners for these new files/directories
+            - Whether they need dedicated owners or can be grouped
+            - CODEOWNERS patterns to add
+          output-format: json
+          output-schema: |
+            {
+              "suggestions": [
+                {
+                  "pattern": "path/pattern/*",
+                  "suggested_owners": ["@username or @org/team"],
+                  "reasoning": "why these owners make sense",
+                  "confidence": "high|medium|low"
+                }
+              ],
+              "can_group": boolean,
+              "grouping_suggestion": "if can_group is true, describe how to group",
+              "notes": "any additional considerations"
+            }
+          system-prompt: |
+            You are an expert at repository organization and code ownership.
+            Consider file types, directory structure, and technology stacks.
+            Suggest owners based on patterns, not individual files when possible.
+            Be practical - too many CODEOWNERS entries is hard to maintain.
+      
+      - name: Format CODEOWNERS update suggestion
+        if: steps.suggest.outputs.validation-status == 'valid'
+        id: format
+        run: |
+          echo '${{ steps.suggest.outputs.response }}' > suggestions.json
+          
+          # Format suggestions into CODEOWNERS syntax
+          FORMATTED=$(jq -r '.suggestions[] | "# \(.reasoning)\n\(.pattern)  \(.suggested_owners | join(" "))\n"' suggestions.json)
+          
+          echo "formatted<<EOF" >> $GITHUB_OUTPUT
+          echo "$FORMATTED" >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+          
+          NOTES=$(jq -r '.notes' suggestions.json)
+          echo "notes=$NOTES" >> $GITHUB_OUTPUT
+      
+      - name: Post PR comment with suggestions
+        if: steps.suggest.outputs.validation-status == 'valid'
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const suggestions = JSON.parse(`${{ steps.suggest.outputs.response }}`);
+            const formatted = `${{ steps.format.outputs.formatted }}`;
+            
+            let comment = '## 🤖 CODEOWNERS Suggestion\n\n';
+            comment += 'This PR adds new files/directories that are not covered by CODEOWNERS.\n\n';
+            
+            comment += '### Suggested additions to CODEOWNERS:\n\n';
+            comment += '```\n';
+            comment += formatted;
+            comment += '```\n\n';
+            
+            comment += '### Details:\n\n';
+            for (const suggestion of suggestions.suggestions) {
+              comment += `- **${suggestion.pattern}**: ${suggestion.reasoning} `;
+              comment += `(Confidence: ${suggestion.confidence})\n`;
+            }
+            
+            if (suggestions.notes) {
+              comment += `\n📝 **Notes:** ${suggestions.notes}\n`;
+            }
+            
+            comment += '\n---\n';
+            comment += '*To apply these changes, update your `.github/CODEOWNERS` file with the suggested patterns.*\n';
+            comment += '*This is an AI-generated suggestion - please review and adjust as needed.*';
+            
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: comment
+            });
+      
+      - name: Handle validation errors
+        if: steps.check-coverage.outputs.has_uncovered == 'true' && steps.suggest.outputs.validation-status != 'valid'
+        run: |
+          echo "Failed to generate CODEOWNERS suggestions"
+          echo "Error: ${{ steps.suggest.outputs.validation-errors }}"
