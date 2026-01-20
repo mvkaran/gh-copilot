@@ -7,9 +7,23 @@ import { ActionPromptProcessor } from './utils/prompt-processor';
 import { FormatValidator } from './utils/output-validator';
 import { GitHubMCPConfigurator } from './utils/mcp-configurator';
 
+/**
+ * Main entry point for the GitHub Copilot CLI Action.
+ * 
+ * This function orchestrates the entire workflow:
+ * 1. Reads and validates inputs from action.yml
+ * 2. Validates GitHub token and Copilot access
+ * 3. Installs and verifies the Copilot CLI
+ * 4. Configures MCP server for GitHub resource access
+ * 5. Processes prompts and schemas
+ * 6. Creates a Copilot session and sends the prompt
+ * 7. Collects and validates the response
+ * 8. Outputs results and handles errors
+ */
 async function run(): Promise<void> {
   try {
-    // Get inputs
+    // ===== Input Collection =====
+    // Collect all inputs from the GitHub Actions workflow
     const githubToken = core.getInput('github-token', { required: true });
     const promptText = core.getInput('prompt');
     const promptFile = core.getInput('prompt-file');
@@ -30,34 +44,41 @@ async function run(): Promise<void> {
       core.info('Output schema provided for structured response');
     }
 
-    // Step 1: Validate GitHub token and Copilot access
+    // ===== Step 1: Token Validation =====
+    // Validate that the provided GitHub token is valid and has access to GitHub APIs
+    // Copilot-specific access is verified by the SDK during session creation
     const tokenValidator = new GitHubTokenValidator();
     await tokenValidator.validateToken(githubToken);
     await tokenValidator.validateCopilotAccess(githubToken);
 
-    // Step 2: Install CLI
+    // ===== Step 2: CLI Installation =====
+    // Install the specified version of the Copilot CLI and verify it's accessible
     const cliInstaller = new CopilotCLIInstaller();
     const cliPath = await cliInstaller.install(cliVersion);
     await cliInstaller.ensureServerRunning();
 
-    // Step 3: Configure MCP (Model Context Protocol) server for GitHub resources
-    // This enables Copilot to access GitHub APIs (repos, issues, PRs, etc.) using the provided token
+    // ===== Step 3: MCP Server Configuration =====
+    // Configure the Model Context Protocol (MCP) server which enables Copilot
+    // to access GitHub resources (repos, issues, PRs, etc.) during execution
     const mcpConfigurator = new GitHubMCPConfigurator();
     await mcpConfigurator.configure({ token: githubToken });
     const mcpEnvVars = mcpConfigurator.getEnvironmentVariables();
     
-    // Set environment variables for the Copilot SDK
+    // Set environment variables that the Copilot SDK will use to connect to the MCP server
     for (const [key, value] of Object.entries(mcpEnvVars)) {
       process.env[key] = value;
     }
 
-    // Step 4: Process prompt and schema
+    // ===== Step 4: Prompt and Schema Processing =====
+    // Process the user's prompt (from text or file) and output schema (from text or file)
+    // Build the complete system prompt with format instructions and schema
     const promptProcessor = new ActionPromptProcessor();
     const userPrompt = await promptProcessor.processPrompt(promptText, promptFile);
     const outputSchema = await promptProcessor.processSchema(outputSchemaText, outputSchemaFile);
     const fullSystemPrompt = promptProcessor.buildSystemPrompt(outputFormat, outputSchema, systemPrompt);
 
-    // Step 5: Initialize Copilot client
+    // ===== Step 5: Copilot Client Initialization =====
+    // Initialize the Copilot client with the CLI path and start the connection
     core.info('Initializing Copilot client...');
     const client = new CopilotClient({
       cliPath: cliPath
@@ -66,7 +87,8 @@ async function run(): Promise<void> {
     await client.start();
     core.info('Copilot client started');
 
-    // Step 6: Create session with model if specified
+    // ===== Step 6: Session Creation =====
+    // Create a Copilot session, optionally specifying a model
     const sessionOptions: Partial<SessionConfig> = {};
     if (model) {
       sessionOptions.model = model;
@@ -75,7 +97,8 @@ async function run(): Promise<void> {
     const session = await client.createSession(sessionOptions);
     core.info('Copilot session created');
 
-    // Step 7: Send prompt and collect response
+    // ===== Step 7: Send Prompt and Collect Response =====
+    // Set up event handling for the session to collect Copilot's response
     let response = '';
     let isComplete = false;
 

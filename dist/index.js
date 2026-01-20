@@ -39408,12 +39408,37 @@ var github = __nccwpck_require__(3228);
 ;// CONCATENATED MODULE: ./src/utils/token-validator.ts
 
 
+/**
+ * Implementation of TokenValidator that validates GitHub tokens and Copilot access.
+ *
+ * This class handles:
+ * - Verifying token validity by authenticating with GitHub API
+ * - Checking basic GitHub access
+ * - Deferring Copilot-specific entitlement checks to the Copilot SDK
+ *
+ * Note: Copilot access is not directly validated here because the Copilot SDK
+ * will perform the actual entitlement check when creating a session.
+ */
 class GitHubTokenValidator {
+    /**
+     * Validates that a GitHub token is valid and can authenticate with GitHub API.
+     *
+     * This method:
+     * 1. Creates an Octokit instance with the provided token
+     * 2. Calls the authenticated user endpoint to verify the token works
+     * 3. Returns true if successful, throws an error otherwise
+     *
+     * @param token - The GitHub token to validate (PAT or GITHUB_TOKEN)
+     * @returns True if the token is valid
+     * @throws Error if the token is invalid or API call fails
+     */
     async validateToken(token) {
         core.info('Validating GitHub token...');
         try {
+            // Create GitHub API client with the provided token
             const octokit = github.getOctokit(token);
-            // Verify token is valid by getting user info
+            // Verify token is valid by retrieving authenticated user information
+            // This will fail if the token is invalid or lacks necessary permissions
             const { data: user } = await octokit.rest.users.getAuthenticated();
             core.info(`Token validated for user: ${user.login}`);
             return true;
@@ -39422,9 +39447,25 @@ class GitHubTokenValidator {
             throw new Error(`Invalid GitHub token: ${error instanceof Error ? error.message : String(error)}`);
         }
     }
+    /**
+     * Validates that the token has access to GitHub (Copilot-specific checks deferred to SDK).
+     *
+     * This method performs basic validation by checking GitHub API access.
+     * The actual Copilot entitlement verification happens when the Copilot SDK
+     * creates a session. If the user lacks Copilot access, the SDK will throw
+     * an error at that point.
+     *
+     * This approach avoids making additional API calls and lets the SDK
+     * handle Copilot-specific authentication properly.
+     *
+     * @param token - The GitHub token to validate
+     * @returns True if the token can access GitHub (Copilot check deferred)
+     * @throws Error if basic token validation fails
+     */
     async validateCopilotAccess(token) {
         core.info('Validating Copilot access...');
         try {
+            // Create GitHub API client with the provided token
             const octokit = github.getOctokit(token);
             // Verify user has valid GitHub access
             // Note: Copilot-specific entitlements are verified by the Copilot SDK when creating a session
@@ -43495,7 +43536,32 @@ var jsYaml = {
 ;// CONCATENATED MODULE: ./src/utils/output-validator.ts
 
 
+/**
+ * Implementation of OutputValidator that validates various output formats.
+ *
+ * This class handles format validation for:
+ * - JSON: Validates syntax using JSON.parse()
+ * - YAML: Validates syntax using js-yaml parser
+ * - Markdown: Basic validation (non-empty content)
+ * - Text: No validation (always valid)
+ * - Custom formats: Basic non-empty validation
+ *
+ * The validator ensures that Copilot's response conforms to the expected
+ * format before the workflow processes it, preventing downstream errors.
+ */
 class FormatValidator {
+    /**
+     * Validates content against the specified format.
+     *
+     * This method:
+     * 1. Identifies the format type
+     * 2. Calls the appropriate validation method
+     * 3. Returns a result indicating success or failure with error details
+     *
+     * @param content - The content string to validate
+     * @param format - The expected format (json, yaml, markdown, text, or custom)
+     * @returns ValidationResult with valid flag and optional error messages
+     */
     validate(content, format) {
         core.info(`Validating output format: ${format}`);
         switch (format.toLowerCase()) {
@@ -43506,10 +43572,10 @@ class FormatValidator {
             case 'markdown':
                 return this.validateMarkdown(content);
             case 'text':
-                // Text doesn't need validation
+                // Plain text doesn't need validation - any content is valid
                 return { valid: true };
             default:
-                // For custom formats, we just check it's not empty
+                // For custom/unknown formats, perform basic non-empty validation
                 core.info(`Unknown format '${format}', performing basic validation`);
                 return {
                     valid: content.trim().length > 0,
@@ -43517,9 +43583,15 @@ class FormatValidator {
                 };
         }
     }
+    /**
+     * Validates JSON syntax by attempting to parse the content.
+     *
+     * @param content - The JSON string to validate
+     * @returns ValidationResult indicating if the JSON is valid
+     */
     validateJSON(content) {
         try {
-            // Try to parse the JSON
+            // Try to parse the JSON - will throw if invalid
             JSON.parse(content);
             core.info('✓ JSON validation passed');
             return { valid: true };
@@ -43533,9 +43605,18 @@ class FormatValidator {
             };
         }
     }
+    /**
+     * Validates YAML syntax by attempting to parse the content.
+     *
+     * Uses the js-yaml library which provides comprehensive YAML parsing
+     * and validation according to YAML 1.2 specification.
+     *
+     * @param content - The YAML string to validate
+     * @returns ValidationResult indicating if the YAML is valid
+     */
     validateYAML(content) {
         try {
-            // Try to parse the YAML
+            // Try to parse the YAML - will throw if invalid
             load(content);
             core.info('✓ YAML validation passed');
             return { valid: true };
@@ -43549,8 +43630,20 @@ class FormatValidator {
             };
         }
     }
+    /**
+     * Validates Markdown content with basic checks.
+     *
+     * Currently performs only basic validation (non-empty content).
+     * Could be extended to validate:
+     * - Valid markdown syntax
+     * - Presence of expected elements (headers, lists, etc.)
+     * - Proper link formatting
+     *
+     * @param content - The Markdown string to validate
+     * @returns ValidationResult indicating if the Markdown is valid
+     */
     validateMarkdown(content) {
-        // Basic markdown validation - check for common markdown patterns
+        // Basic markdown validation - check for non-empty content
         const hasContent = content.trim().length > 0;
         if (!hasContent) {
             return {
@@ -43558,8 +43651,8 @@ class FormatValidator {
                 errors: ['Markdown content is empty']
             };
         }
-        // We could add more sophisticated markdown validation here
-        // For now, we just check it's not empty
+        // More sophisticated markdown validation could be added here
+        // For now, we just verify it's not empty
         core.info('✓ Markdown validation passed (basic check)');
         return { valid: true };
     }
@@ -43567,24 +43660,71 @@ class FormatValidator {
 
 ;// CONCATENATED MODULE: ./src/utils/mcp-configurator.ts
 
+/**
+ * Implementation of MCPConfigurator that sets up GitHub's MCP server integration.
+ *
+ * The Model Context Protocol (MCP) server enables Copilot to access GitHub resources
+ * such as repositories, issues, pull requests, and other GitHub APIs during
+ * execution. This integration allows Copilot to provide context-aware responses
+ * based on actual GitHub data.
+ *
+ * This class handles:
+ * - Storing MCP server configuration
+ * - Setting up environment variables for the Copilot SDK
+ * - Enabling remote MCP server access with GitHub authentication
+ */
 class GitHubMCPConfigurator {
+    /** Stored configuration after configure() is called */
     config;
+    /**
+     * Configures the GitHub MCP server for use with the Copilot SDK.
+     *
+     * This method stores the configuration that will be used to set up
+     * environment variables for the Copilot SDK. The SDK will then use
+     * these variables to authenticate with GitHub's remote MCP server,
+     * enabling Copilot to access GitHub resources.
+     *
+     * The MCP server integration allows Copilot to:
+     * - Read repository files and code
+     * - Query issues and pull requests
+     * - Access GitHub Actions context
+     * - Retrieve metadata about repositories, users, and organizations
+     *
+     * @param config - Configuration with GitHub token and optional server URL
+     */
     async configure(config) {
         core.info('Configuring GitHub MCP server...');
+        // Store configuration for later use when getting environment variables
         this.config = config;
         // The GitHub MCP server will use the GITHUB_TOKEN from the environment
-        // We'll set it up for the Copilot SDK to use
+        // The Copilot SDK automatically detects and uses these environment variables
+        // to establish a connection with the remote MCP server
         core.info('GitHub MCP server configured for remote access');
     }
+    /**
+     * Returns environment variables required for MCP server integration.
+     *
+     * These environment variables are used by the Copilot SDK to:
+     * 1. Authenticate with GitHub APIs via GITHUB_TOKEN
+     * 2. Optionally connect to a custom MCP server URL
+     *
+     * The environment variables should be set before initializing the Copilot client
+     * to ensure proper MCP server connectivity.
+     *
+     * @returns Object mapping environment variable names to their values
+     * @throws Error if configure() has not been called first
+     */
     getEnvironmentVariables() {
         if (!this.config) {
             throw new Error('MCP server not configured. Call configure() first.');
         }
         // Set environment variables that the Copilot SDK and MCP server will use
         const envVars = {
+            // GitHub token for API authentication
             GITHUB_TOKEN: this.config.token,
         };
-        // If a custom server URL is provided, use it
+        // If a custom server URL is provided, configure it
+        // Otherwise, the SDK uses GitHub's default remote MCP server
         if (this.config.serverUrl) {
             envVars.GITHUB_MCP_SERVER_URL = this.config.serverUrl;
         }
@@ -43601,9 +43741,23 @@ class GitHubMCPConfigurator {
 
 
 
+/**
+ * Main entry point for the GitHub Copilot CLI Action.
+ *
+ * This function orchestrates the entire workflow:
+ * 1. Reads and validates inputs from action.yml
+ * 2. Validates GitHub token and Copilot access
+ * 3. Installs and verifies the Copilot CLI
+ * 4. Configures MCP server for GitHub resource access
+ * 5. Processes prompts and schemas
+ * 6. Creates a Copilot session and sends the prompt
+ * 7. Collects and validates the response
+ * 8. Outputs results and handles errors
+ */
 async function run() {
     try {
-        // Get inputs
+        // ===== Input Collection =====
+        // Collect all inputs from the GitHub Actions workflow
         const githubToken = core.getInput('github-token', { required: true });
         const promptText = core.getInput('prompt');
         const promptFile = core.getInput('prompt-file');
@@ -43622,43 +43776,52 @@ async function run() {
         if (outputSchemaText || outputSchemaFile) {
             core.info('Output schema provided for structured response');
         }
-        // Step 1: Validate GitHub token and Copilot access
+        // ===== Step 1: Token Validation =====
+        // Validate that the provided GitHub token is valid and has access to GitHub APIs
+        // Copilot-specific access is verified by the SDK during session creation
         const tokenValidator = new GitHubTokenValidator();
         await tokenValidator.validateToken(githubToken);
         await tokenValidator.validateCopilotAccess(githubToken);
-        // Step 2: Install CLI
+        // ===== Step 2: CLI Installation =====
+        // Install the specified version of the Copilot CLI and verify it's accessible
         const cliInstaller = new CopilotCLIInstaller();
         const cliPath = await cliInstaller.install(cliVersion);
         await cliInstaller.ensureServerRunning();
-        // Step 3: Configure MCP (Model Context Protocol) server for GitHub resources
-        // This enables Copilot to access GitHub APIs (repos, issues, PRs, etc.) using the provided token
+        // ===== Step 3: MCP Server Configuration =====
+        // Configure the Model Context Protocol (MCP) server which enables Copilot
+        // to access GitHub resources (repos, issues, PRs, etc.) during execution
         const mcpConfigurator = new GitHubMCPConfigurator();
         await mcpConfigurator.configure({ token: githubToken });
         const mcpEnvVars = mcpConfigurator.getEnvironmentVariables();
-        // Set environment variables for the Copilot SDK
+        // Set environment variables that the Copilot SDK will use to connect to the MCP server
         for (const [key, value] of Object.entries(mcpEnvVars)) {
             process.env[key] = value;
         }
-        // Step 4: Process prompt and schema
+        // ===== Step 4: Prompt and Schema Processing =====
+        // Process the user's prompt (from text or file) and output schema (from text or file)
+        // Build the complete system prompt with format instructions and schema
         const promptProcessor = new ActionPromptProcessor();
         const userPrompt = await promptProcessor.processPrompt(promptText, promptFile);
         const outputSchema = await promptProcessor.processSchema(outputSchemaText, outputSchemaFile);
         const fullSystemPrompt = promptProcessor.buildSystemPrompt(outputFormat, outputSchema, systemPrompt);
-        // Step 5: Initialize Copilot client
+        // ===== Step 5: Copilot Client Initialization =====
+        // Initialize the Copilot client with the CLI path and start the connection
         core.info('Initializing Copilot client...');
         const client = new CopilotClient({
             cliPath: cliPath
         });
         await client.start();
         core.info('Copilot client started');
-        // Step 6: Create session with model if specified
+        // ===== Step 6: Session Creation =====
+        // Create a Copilot session, optionally specifying a model
         const sessionOptions = {};
         if (model) {
             sessionOptions.model = model;
         }
         const session = await client.createSession(sessionOptions);
         core.info('Copilot session created');
-        // Step 7: Send prompt and collect response
+        // ===== Step 7: Send Prompt and Collect Response =====
+        // Set up event handling for the session to collect Copilot's response
         let response = '';
         let isComplete = false;
         // Timeout for Copilot response (5 minutes should be sufficient for most prompts)
