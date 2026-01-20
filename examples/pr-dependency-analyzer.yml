@@ -91,10 +91,10 @@ jobs:
             $(cat diff_stats.txt)
             
             OPEN ISSUES (showing key fields):
-            $(jq '.[] | {number, title, labels: [.labels[].name]}' related_issues.json | head -100)
+            $(jq '.[] | {number, title, labels: [.labels[]?.name // empty]}' related_issues.json | head -100)
             
             OTHER OPEN PRs:
-            $(jq '.[] | {number, title, changed_files: .changed_files}' other_prs.json | head -50)
+            $(jq '.[] | {number, title}' other_prs.json | head -50)
             
             Analyze and identify:
             1. Issues that this PR might resolve (look for keywords like "fixes", "closes", "resolves" in commits/PR description)
