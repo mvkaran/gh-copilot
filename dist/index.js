@@ -39275,32 +39275,61 @@ var external_os_ = __nccwpck_require__(857);
 
 
 
+/**
+ * Implementation of CLIInstaller that handles installation and verification
+ * of the GitHub Copilot CLI tool.
+ *
+ * This class manages:
+ * - Version-specific or latest CLI installation via npm
+ * - Caching of installed CLI versions for faster subsequent runs
+ * - Validation of CLI accessibility and functionality
+ * - Platform-specific installation handling
+ */
 class CopilotCLIInstaller {
+    /** Path to the installed CLI executable, set after successful installation */
     cliPath = '';
+    /**
+     * Installs the GitHub Copilot CLI at the specified version.
+     *
+     * The installation process:
+     * 1. Checks for cached version in tool-cache
+     * 2. Validates version format to prevent injection attacks
+     * 3. Installs via npm globally
+     * 4. Locates the installed executable
+     *
+     * @param version - Version string (e.g., "1.0.0", "1.2.3-beta") or "latest"
+     * @returns Path to the installed CLI executable
+     * @throws Error if installation fails or CLI cannot be located
+     */
     async install(version) {
         core.info(`Installing Copilot CLI version: ${version}`);
         try {
-            // Check if CLI is already installed
+            // Check if CLI is already installed in the tool cache
+            // This speeds up subsequent runs by avoiding re-installation
             const cachedPath = tool_cache.find('copilot-cli', version);
             if (cachedPath) {
                 core.info(`Found cached Copilot CLI at ${cachedPath}`);
                 this.cliPath = external_path_.join(cachedPath, 'copilot');
                 return this.cliPath;
             }
-            // Install via npm
+            // Determine platform and architecture for installation context
             const platform = external_os_.platform();
             const arch = external_os_.arch();
             core.info(`Installing for platform: ${platform}, arch: ${arch}`);
-            // Validate version to prevent command injection
+            // Validate version format to prevent command injection attacks
+            // Allows: digits, dots, and optional pre-release suffix (e.g., 1.0.0-beta.1)
             if (version !== 'latest' && !/^[\d.]+(-[\w.]+)?$/.test(version)) {
                 throw new Error(`Invalid CLI version format: ${version}`);
             }
-            // Use npm to install @github/copilot-cli globally
+            // Construct npm install arguments using array to prevent shell injection
+            // Package name: @github/copilot (official GitHub Copilot CLI package)
             const npmArgs = version === 'latest'
-                ? ['install', '-g', '@github/copilot-cli']
-                : ['install', '-g', `@github/copilot-cli@${version}`];
+                ? ['install', '-g', '@github/copilot']
+                : ['install', '-g', `@github/copilot@${version}`];
+            // Capture stdout and stderr for debugging
             let stdout = '';
             let stderr = '';
+            // Execute npm install with captured output
             await exec.exec('npm', npmArgs, {
                 listeners: {
                     stdout: (data) => {
@@ -39311,10 +39340,11 @@ class CopilotCLIInstaller {
                     }
                 }
             });
+            // Log warnings if present (excluding routine npm warnings)
             if (stderr && !stderr.includes('npm warn')) {
                 core.warning(`CLI installation warnings: ${stderr}`);
             }
-            // Find the installed CLI
+            // Locate the installed CLI executable using 'which' command
             let cliPathResult = '';
             await exec.exec('which', ['copilot'], {
                 listeners: {
@@ -39325,6 +39355,7 @@ class CopilotCLIInstaller {
                 silent: true,
                 ignoreReturnCode: true
             });
+            // Verify that the CLI was found
             if (!cliPathResult) {
                 throw new Error('Could not locate installed Copilot CLI');
             }
@@ -39336,15 +39367,25 @@ class CopilotCLIInstaller {
             throw new Error(`Failed to install Copilot CLI: ${error instanceof Error ? error.message : String(error)}`);
         }
     }
+    /**
+     * Verifies that the Copilot CLI is accessible and functional.
+     *
+     * This method:
+     * 1. Checks that the CLI path has been set (install() was called)
+     * 2. Executes CLI with --version flag to verify it's working
+     * 3. The actual server startup is handled by the Copilot SDK
+     *
+     * @throws Error if CLI path is not set or CLI is not executable
+     */
     async ensureServerRunning() {
         core.info('Verifying Copilot CLI server...');
         try {
-            // The Copilot SDK will handle starting the server
-            // We just verify the CLI is accessible
+            // The Copilot SDK will handle starting the server automatically
+            // We just need to verify the CLI is accessible and executable
             if (!this.cliPath) {
                 throw new Error('CLI path not set. Call install() first.');
             }
-            // Verify CLI is executable
+            // Verify CLI is executable by running --version command
             await exec.exec(this.cliPath, ['--version'], { silent: true });
             core.info('Copilot CLI is ready');
         }
@@ -39352,6 +39393,11 @@ class CopilotCLIInstaller {
             throw new Error(`Failed to verify Copilot CLI: ${error instanceof Error ? error.message : String(error)}`);
         }
     }
+    /**
+     * Returns the path to the installed CLI executable.
+     *
+     * @returns Path to CLI, or empty string if not yet installed
+     */
     getCliPath() {
         return this.cliPath;
     }
@@ -39396,19 +39442,43 @@ class GitHubTokenValidator {
 ;// CONCATENATED MODULE: ./src/utils/prompt-processor.ts
 
 
+/**
+ * Implementation of PromptProcessor for GitHub Actions workflows.
+ *
+ * This class handles:
+ * - Loading prompts from inline text or files
+ * - Loading output schemas from inline text or files
+ * - Building system prompts with format-specific instructions
+ * - Embedding output schemas into system prompts
+ */
 class ActionPromptProcessor {
+    /**
+     * Processes the user's prompt from either inline text or a file.
+     *
+     * GitHub Actions automatically interpolates expressions like ${{ }} before
+     * the action receives the input, so no manual interpolation is needed.
+     *
+     * @param promptText - Inline prompt text (optional)
+     * @param promptFile - Path to file containing prompt (optional)
+     * @returns The processed prompt text
+     * @throws Error if neither or both parameters are provided
+     * @throws Error if the specified file doesn't exist
+     */
     async processPrompt(promptText, promptFile) {
         let finalPrompt = '';
+        // Validate that exactly one input method is provided
         if (!promptText && !promptFile) {
             throw new Error('Either prompt or prompt-file must be provided');
         }
         if (promptText && promptFile) {
             throw new Error('Cannot specify both prompt and prompt-file, choose one');
         }
+        // Load prompt from inline text
         if (promptText) {
             core.info('Using inline prompt');
             finalPrompt = promptText;
         }
+        // Load prompt from file
         else if (promptFile) {
             core.info(`Reading prompt from file: ${promptFile}`);
             if (!external_fs_.existsSync(promptFile)) {
@@ -39416,13 +39486,66 @@ class ActionPromptProcessor {
             }
             finalPrompt = external_fs_.readFileSync(promptFile, 'utf-8');
         }
-        // The interpolation of GitHub Actions expressions like ${{ }} happens
-        // automatically by GitHub Actions before our action receives the input
-        // So we don't need to manually interpolate those here
+        // GitHub Actions expressions like ${{ }} are automatically interpolated
+        // by GitHub Actions before our action receives the input, so no manual
+        // interpolation is needed here
         core.debug(`Processed prompt (first 100 chars): ${finalPrompt.substring(0, 100)}...`);
         return finalPrompt;
     }
+    /**
+     * Processes the output schema from either inline text or a file.
+     *
+     * @param schemaText - Inline schema text (optional)
+     * @param schemaFile - Path to file containing schema (optional)
+     * @returns The processed schema text, or undefined if neither provided
+     * @throws Error if both parameters are provided
+     * @throws Error if the specified file doesn't exist
+     */
+    async processSchema(schemaText, schemaFile) {
+        // If neither is provided, return undefined (schema is optional)
+        if (!schemaText && !schemaFile) {
+            return undefined;
+        }
+        // Validate that only one input method is provided
+        if (schemaText && schemaFile) {
+            throw new Error('Cannot specify both output-schema and output-schema-file, choose one');
+        }
+        let finalSchema;
+        // Load schema from inline text
+        if (schemaText) {
+            core.info('Using inline output schema');
+            finalSchema = schemaText;
+        }
+        // Load schema from file
+        else if (schemaFile) {
+            core.info(`Reading output schema from file: ${schemaFile}`);
+            if (!external_fs_.existsSync(schemaFile)) {
+                throw new Error(`Output schema file not found: ${schemaFile}`);
+            }
+            finalSchema = external_fs_.readFileSync(schemaFile, 'utf-8');
+        }
+        else {
+            return undefined;
+        }
+        core.debug(`Processed schema (first 100 chars): ${finalSchema.substring(0, 100)}...`);
+        return finalSchema;
+    }
+    /**
+     * Builds a comprehensive system prompt with format instructions and schema.
+     *
+     * The system prompt includes:
+     * - Base instructions about the GitHub Actions environment
+     * - Format-specific instructions (JSON, YAML, Markdown, or text)
+     * - Output schema (if provided) embedded in format instructions
+     * - Additional context (if provided)
+     *
+     * @param outputFormat - Desired output format (json, yaml, markdown, text)
+     * @param outputSchema - Optional schema to guide output structure
+     * @param additionalContext - Optional additional system prompt context
+     * @returns The complete system prompt to send to Copilot
+     */
     buildSystemPrompt(outputFormat, outputSchema, additionalContext) {
+        // Base system prompt with general instructions
         const basePrompt = `You are GitHub Copilot running in a GitHub Actions workflow environment.
 
 IMPORTANT INSTRUCTIONS:
@@ -39432,6 +39555,7 @@ IMPORTANT INSTRUCTIONS:
 4. Do not include conversational elements or explanations unless specifically requested
 `;
         let formatInstructions = '';
+        // Build format-specific instructions based on output format
         switch (outputFormat.toLowerCase()) {
             case 'json':
                 formatInstructions = `
@@ -39441,6 +39565,7 @@ OUTPUT FORMAT: JSON
 - Ensure proper escaping of special characters
 - Use proper JSON data types (strings, numbers, booleans, arrays, objects)
 `;
+                // Embed schema if provided for JSON output
                 if (outputSchema) {
                     formatInstructions += `
 REQUIRED JSON STRUCTURE:
@@ -39458,6 +39583,7 @@ OUTPUT FORMAT: YAML
 - Use proper YAML indentation (2 spaces)
 - Follow YAML syntax strictly
 `;
+                // Embed schema if provided for YAML output
                 if (outputSchema) {
                     formatInstructions += `
 REQUIRED YAML STRUCTURE:
@@ -39474,6 +39600,7 @@ OUTPUT FORMAT: Markdown
 - Use appropriate headers, lists, and formatting
 - Ensure links and code blocks are properly formatted
 `;
+                // Embed schema if provided for Markdown output
                 if (outputSchema) {
                     formatInstructions += `
 REQUIRED STRUCTURE:
@@ -39488,6 +39615,7 @@ OUTPUT FORMAT: Plain Text
 - Your response should be clear and well-structured
 - Use appropriate line breaks and formatting for readability
 `;
+                // Embed schema if provided for text output
                 if (outputSchema) {
                     formatInstructions += `
 REQUIRED STRUCTURE:
@@ -39496,7 +39624,9 @@ ${outputSchema}
                 }
                 break;
         }
+        // Combine base prompt with format instructions
         let fullPrompt = basePrompt + formatInstructions;
+        // Append additional context if provided
         if (additionalContext) {
             fullPrompt += `\nADDITIONAL CONTEXT:\n${additionalContext}\n`;
         }
@@ -43479,7 +43609,8 @@ async function run() {
         const promptFile = core.getInput('prompt-file');
         const model = core.getInput('model');
         const outputFormat = core.getInput('output-format') || 'text';
-        const outputSchema = core.getInput('output-schema');
+        const outputSchemaText = core.getInput('output-schema');
+        const outputSchemaFile = core.getInput('output-schema-file');
         const outputFile = core.getInput('output-file');
         const cliVersion = core.getInput('cli-version') || 'latest';
         const systemPrompt = core.getInput('system-prompt');
@@ -43488,7 +43619,7 @@ async function run() {
         if (model) {
             core.info(`Model: ${model}`);
         }
-        if (outputSchema) {
+        if (outputSchemaText || outputSchemaFile) {
             core.info('Output schema provided for structured response');
         }
         // Step 1: Validate GitHub token and Copilot access
@@ -43508,9 +43639,10 @@ async function run() {
         for (const [key, value] of Object.entries(mcpEnvVars)) {
             process.env[key] = value;
         }
-        // Step 4: Process prompt
+        // Step 4: Process prompt and schema
         const promptProcessor = new ActionPromptProcessor();
         const userPrompt = await promptProcessor.processPrompt(promptText, promptFile);
+        const outputSchema = await promptProcessor.processSchema(outputSchemaText, outputSchemaFile);
         const fullSystemPrompt = promptProcessor.buildSystemPrompt(outputFormat, outputSchema, systemPrompt);
         // Step 5: Initialize Copilot client
         core.info('Initializing Copilot client...');

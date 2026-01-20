@@ -15,7 +15,8 @@ async function run(): Promise<void> {
     const promptFile = core.getInput('prompt-file');
     const model = core.getInput('model');
     const outputFormat = core.getInput('output-format') || 'text';
-    const outputSchema = core.getInput('output-schema');
+    const outputSchemaText = core.getInput('output-schema');
+    const outputSchemaFile = core.getInput('output-schema-file');
     const outputFile = core.getInput('output-file');
     const cliVersion = core.getInput('cli-version') || 'latest';
     const systemPrompt = core.getInput('system-prompt');
@@ -25,7 +26,7 @@ async function run(): Promise<void> {
     if (model) {
       core.info(`Model: ${model}`);
     }
-    if (outputSchema) {
+    if (outputSchemaText || outputSchemaFile) {
       core.info('Output schema provided for structured response');
     }
 
@@ -50,9 +51,10 @@ async function run(): Promise<void> {
       process.env[key] = value;
     }
 
-    // Step 4: Process prompt
+    // Step 4: Process prompt and schema
     const promptProcessor = new ActionPromptProcessor();
     const userPrompt = await promptProcessor.processPrompt(promptText, promptFile);
+    const outputSchema = await promptProcessor.processSchema(outputSchemaText, outputSchemaFile);
     const fullSystemPrompt = promptProcessor.buildSystemPrompt(outputFormat, outputSchema, systemPrompt);
 
     // Step 5: Initialize Copilot client

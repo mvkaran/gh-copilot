@@ -77,18 +77,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       
-      - name: Test JSON Output
+      - name: Test JSON Output with Schema
         id: copilot-json
         uses: ./
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           prompt: |
-            Provide information about this repository in JSON format with these keys:
-            - "name": repository name
-            - "purpose": brief description
-            - "features": array of main features
-            - "technologies": array of technologies used
+            Provide information about this repository
           output-format: json
+          output-schema: |
+            {
+              "name": "string - repository name",
+              "purpose": "string - brief description",
+              "features": ["array of main features"],
+              "technologies": ["array of technologies used"]
+            }
       
       - name: Parse and Display JSON
         run: |
@@ -99,6 +102,41 @@ jobs:
           echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "**Validation Status:** ${{ steps.copilot-json.outputs.validation-status }}" >> $GITHUB_STEP_SUMMARY
+  
+  test-schema-from-file:
+    runs-on: ubuntu-latest
+    name: Test with schema from file
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Create schema file
+        run: |
+          cat > schema.json << 'EOF'
+          {
+            "summary": "string - brief summary",
+            "complexity": "low|medium|high",
+            "recommendations": ["array of strings"]
+          }
+          EOF
+      
+      - name: Test with Schema File
+        id: copilot-schema-file
+        uses: ./
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          prompt: "Analyze the complexity of this GitHub Action"
+          output-format: json
+          output-schema-file: schema.json
+      
+      - name: Display Results
+        run: |
+          echo "### Schema File Response" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`json" >> $GITHUB_STEP_SUMMARY
+          echo '${{ steps.copilot-schema-file.outputs.response }}' | jq '.' >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Validation Status:** ${{ steps.copilot-schema-file.outputs.validation-status }}" >> $GITHUB_STEP_SUMMARY
 
   test-with-model:
     runs-on: ubuntu-latest

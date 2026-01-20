@@ -32,6 +32,10 @@ inputs:
     description: 'Schema or structure specification for the output. For JSON, provide a JSON schema or example structure. For YAML, provide the expected structure. This will be included in the prompt to guide Copilot.'
     required: false
   
+  output-schema-file:
+    description: 'Path to a file containing the output schema. Alternative to output-schema for complex schemas.'
+    required: false
+  
   output-file:
     description: 'Path to save the Copilot response to a file'
     required: false
