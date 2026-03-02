@@ -23,7 +23,7 @@
     "@actions/exec": "^3.0.0",
     "@actions/github": "^9.0.0",
     "@actions/tool-cache": "^4.0.0",
-    "@github/copilot-sdk": "0.1.20",
+    "@github/copilot-sdk": "0.1.29",
     "js-yaml": "^4.1.1"
   },
   "devDependencies": {
